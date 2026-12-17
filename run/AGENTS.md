@@ -6,6 +6,10 @@
   it without an explicit request naming the target, input, and intended run.
 - Preserve the target selector, one required input path, optional positive MPI
   process count, configured SIF/executable pairing, and Apptainer requirement.
+- Allow --image-root for local PIC runs. Default to
+  /home/yuhanjin/Code_Program.
+- Use the WarpX Conda environment consistently for local and
+  Slurm PICMI execution.
 - EPOCH runners use only Generic images `epoch_epoch1d.sif`,
   `epoch_epoch2d.sif`, and `epoch_epoch3d.sif`. Photon Probe and QED assets
   remain outside this workflow and untouched.
@@ -19,12 +23,16 @@
 - Keep run_pic.sh local to one host; use the Slurm examples for multi-node
   runs. Set a default container FI_PROVIDER_PATH only when unset or empty,
   preserving explicit provider paths, fabric selection and thread settings.
-- Bind the Smilei result directory explicitly at the same absolute path
+- Bind Smilei and WarpX result directories explicitly at the same absolute path
   and set that path as the container working directory.
+- Use warpx for PICMI and warpx1d, warpx2d, warpx3d, warpxrz,
+  warpxrcylinder and warpxrsphere for native inputs. Keep local and Slurm
+  targets aligned and stage only the requested main input.
 
 ## PIC Slurm Examples
 
-- `jobsub/epoch_jobsub.sh` and `jobsub/smilei_jobsub.sh` are standalone POSIX
+- `jobsub/epoch_jobsub.sh`, `jobsub/smilei_jobsub.sh` and
+  `jobsub/warpx_jobsub.sh` are standalone POSIX
   shell examples for copying into a case directory. Keep resource directives
   as editable placeholders and the three clusters' settings in concise English
   comments; do not choose a production allocation for the user.
@@ -81,7 +89,8 @@
 ## Validation
 
 - Run `bash -n run_pic.sh`.
-- Run `sh -n jobsub/epoch_jobsub.sh` and `sh -n jobsub/smilei_jobsub.sh`;
+- Run `sh -n` on `jobsub/epoch_jobsub.sh`, `jobsub/smilei_jobsub.sh` and
+  `jobsub/warpx_jobsub.sh` and
   inspect resource placeholders, cluster mappings and command construction.
 - Run `bash -n run_jupyter.sh` and `bash -n jupyter_job.sh`.
 - Run `bash -n run_matlab_browser.sh`; check help and invalid arguments without
@@ -92,7 +101,7 @@
   bind paths, and output placement statically.
 - Inspect cluster selection, resource/path guards, Job-ID ownership checks,
   token handling, tunnel binding, signal behavior, and exact cleanup paths.
-- Do not launch Apptainer, MPI, EPOCH, Smilei, Smilei-Spin, SSH, Slurm,
+- Do not launch Apptainer, MPI, EPOCH, Smilei, Smilei-Spin, WarpX, SSH, Slurm,
   JupyterLab, or a browser for validation unless the user explicitly authorizes
   the exact external test.
 

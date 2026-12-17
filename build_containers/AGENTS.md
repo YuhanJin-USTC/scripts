@@ -28,7 +28,22 @@ Use root:scripts/build_containers for shared work or its exact pic or post_proce
 ## PIC Invariants
 
 - Keep environment-image builds, program-image builds, and smoke tests as
-  separate stages with explicit EPOCH, Smilei, and Smilei-Spin target records.
+  separate stages with explicit EPOCH, Smilei, Smilei-Spin, and WarpX target records.
+- Keep PIC target configuration explicit in the existing entry points.
+  Do not add a second build or smoke-test framework.
+- Allow --image-root on the three PIC commands. Default to
+  /home/yuhanjin/Code_Program.
+- Build PIC images with --force on a same-filesystem candidate.
+  Check the candidate before atomic publication.
+- Record the packaged source SHA-256 in PIC program images.
+- Use one named Miniforge environment, warpx-cpu-intelmpi-dev,
+  for WarpX builds, Python packages, and runtime execution.
+- Use the local WarpX dependencies.json for upstream dependency pins.
+  Keep MPI-dependent libraries consistent with Intel MPI.
+- Keep one WarpX environment and one versioned program image for all six
+  geometries. Stage dependencies in the environment for offline program builds.
+- Test each native geometry and one 2D PICMI input. Cover Hybrid-PIC and
+  openPMD HDF5 output in the WarpX smoke tests.
 - EPOCH builders use only Generic source
   `/home/yuhanjin/Source_Code/Epoch/Epoch_2025/epoch` and Generic images
   `epoch_epoch1d.sif`, `epoch_epoch2d.sif`, and `epoch_epoch3d.sif`.
@@ -41,8 +56,10 @@ Use root:scripts/build_containers for shared work or its exact pic or post_proce
 - Set a default FI_PROVIDER_PATH for the bundled Intel MPI provider
   directory in PIC environment images and smoke-test commands. Preserve
   explicit provider paths and fabric selection.
-- Run smoke tests with OMP_NUM_THREADS=1. Keep production thread settings
-  outside the smoke-test workflow.
+- Keep smoke inputs minimal and dispatch them directly from Nushell.
+  Run each input with one and two MPI ranks and one OpenMP thread.
+- Check the final step and required output before reporting success.
+- Exercise boris+TBMT+SG with sg_vacuum=False in Smilei-Spin tests.
 - Preserve explicit source, environment image, output image, compiler, HDF5,
   job-count, executable, and template configuration.
 - Keep `pic_env_defs/`, `pic_defs/`, and `pic_test_inputs/` separate.

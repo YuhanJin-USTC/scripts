@@ -16,4 +16,5 @@ Main(
     print_every = 1,
 )
 
-DiagScalar(every=1)
+DiagScalar(every=1, vars=["Utot"])
+DiagFields(every=2, fields=["Ey"])

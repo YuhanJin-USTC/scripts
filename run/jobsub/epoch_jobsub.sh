@@ -19,7 +19,8 @@
 # TY: tyhcnormal (32/64 CPUs).
 #     Account shiyin, provider mlx, HOME /work/home/yuhanjin.
 # All sites: QoS user_yuhanjin. Select 32core or 64core for mixed partitions.
-# total_ranks = nodes * ranks_per_node; ranks_per_node * threads <= CPUs/node.
+# total_ranks = nodes * ranks_per_node. Use one thread per EPOCH rank.
+# Full nodes: 64 ranks on wzacnormal04, 128 on hfacnormal04.
 # Fill the header and paths, then submit from the case directory.
 # For TCP: sbatch --export=ALL,I_MPI_OFI_PROVIDER=tcp epoch_jobsub.sh
 
@@ -68,6 +69,10 @@ export I_MPI_PIN_DOMAIN=omp
 module purge || exit $?
 module load mpi/intelmpi/2021.3.0 || exit $?
 module load singularity/3.7.3 || exit $?
+if [ -z "${I_MPI_ROOT:-}" ]; then
+  echo "[ERROR] Intel MPI module did not set I_MPI_ROOT." >&2
+  exit 1
+fi
 
 MPI_BIND="${I_MPI_ROOT}:${I_MPI_ROOT}:ro"
 MPI_LIBS="${I_MPI_ROOT}/lib/release:${I_MPI_ROOT}/lib:${I_MPI_ROOT}/libfabric/lib"
@@ -102,7 +107,7 @@ if [ ! -d "${TABLE_DIR}" ]; then
 fi
 
 TIMESTAMP=$(date "+%Y%m%d_%H%M%S") || exit $?
-SOURCE_INPUT_NAME=$(basename "${SOURCE_INPUT_DECK}") || exit $?
+SOURCE_INPUT_NAME="${SOURCE_INPUT_DECK##*/}"
 INPUT_BASENAME="${SOURCE_INPUT_NAME%.*}"
 RESULT_DIR="Results_${INPUT_BASENAME}_${TIMESTAMP}_${SLURM_JOB_ID}"
 CASE_DIR_ABS=$(pwd -P) || exit $?
@@ -127,11 +132,11 @@ if ! mkdir "${RESULT_DIR_ABS}"; then
   echo "[ERROR] cannot create new result directory: ${RESULT_DIR_ABS}" >&2
   exit 1
 fi
-cp "${SOURCE_INPUT_DECK}" "${RESULT_DIR_ABS}/${SOURCE_INPUT_NAME}_backup" || exit $?
+cp -- "${SOURCE_INPUT_DECK}" "${RESULT_DIR_ABS}/${SOURCE_INPUT_NAME}_backup" || exit $?
 
 # Write the run deck without editing the source deck.
 sed "s|__TABLE_PATH__|${TABLE_DIR}|g" \
-  "${SOURCE_INPUT_DECK}" > "${RESULT_DIR_ABS}/${RUN_INPUT_DECK}" || exit $?
+  < "${SOURCE_INPUT_DECK}" > "${RESULT_DIR_ABS}/${RUN_INPUT_DECK}" || exit $?
 echo "./" > "${RESULT_DIR_ABS}/USE_DATA_DIRECTORY" || exit $?
 cd "${RESULT_DIR_ABS}" || exit 1
 

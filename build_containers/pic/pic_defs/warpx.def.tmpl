@@ -1,0 +1,86 @@
+Bootstrap: localimage
+From: {{ENV_IMAGE}}
+
+%files
+
+    {{TAR_NAME}} {{TAR_TARGET}}
+
+%post
+
+    export I_MPI_ROOT="{{MPI_ROOT}}"
+    export HDF5_ROOT="{{HDF5_ROOT}}"
+    export CONDA_PREFIX="{{CONDA_PREFIX}}"
+    export PATH="$CONDA_PREFIX/bin:$I_MPI_ROOT/bin:$HDF5_ROOT/bin:$PATH"
+    export LD_LIBRARY_PATH="$I_MPI_ROOT/lib/release:$I_MPI_ROOT/lib:$I_MPI_ROOT/libfabric/lib:$HDF5_ROOT/lib:$CONDA_PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    export PKG_CONFIG_PATH="$CONDA_PREFIX/lib/pkgconfig"
+    export PIP_NO_INDEX=1 PIP_NO_CACHE_DIR=1
+    # Wheel ZIP timestamps start in 1980 even for normalized source archives.
+    export SOURCE_DATE_EPOCH=315532800
+
+    DEPS="{{WARPX_DEPS}}"
+    SOURCE_DIR="{{BUILD_DIR}}"
+    mkdir -p "$SOURCE_DIR"
+    cd "$SOURCE_DIR"
+    tar --no-same-owner -xzf "{{TAR_TARGET}}" --strip-components=1
+    CODEX_TEMP_CLEANUP=1 rm "{{TAR_TARGET}}"
+
+    # Compare only the dependencies staged by the environment build.
+    python - "$DEPS/dependencies.json" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1]) as env, open("dependencies.json") as src:
+    built, required = json.load(env), json.load(src)
+for key in ("version_warpx", "commit_amrex", "commit_pyamrex",
+            "commit_picsar", "commit_pybind11", "version_picmi"):
+    if built[key] != required[key]:
+        sys.exit(f"[ERROR] {key} changed. Rebuild the WarpX environment.")
+PY
+
+    # WarpX derives the source version from the last geometry target.
+    cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX="{{WARPX_PREFIX}}" -DCMAKE_INSTALL_LIBDIR=lib \
+        -DCMAKE_PREFIX_PATH="$CONDA_PREFIX;$HDF5_ROOT" \
+        -DCMAKE_C_COMPILER="$I_MPI_ROOT/bin/mpicc" -DCMAKE_CXX_COMPILER="$I_MPI_ROOT/bin/mpicxx" \
+        -DHDF5_ROOT="$HDF5_ROOT" -DHDF5_PREFER_PARALLEL=ON \
+        -DPython_EXECUTABLE="{{EXEC_NAME}}" -DFETCHCONTENT_FULLY_DISCONNECTED=ON \
+        -DWarpX_amrex_src="$DEPS/amrex" -DWarpX_pyamrex_src="$DEPS/pyamrex" \
+        -DWarpX_picsar_src="$DEPS/picsar" -DWarpX_pybind11_src="$DEPS/pybind11" \
+        -DWarpX_openpmd_internal=OFF -DWarpX_OPENPMD=ON \
+        -DWarpX_DIMS="{{WARPX_DIMS}}" -DWarpX_rsphere_VERSION="{{SOURCE_VERSION}}" \
+        -DWarpX_COMPUTE=OMP -DWarpX_MPI=ON \
+        -DWarpX_APP=ON -DWarpX_PYTHON=ON -DWarpX_FFT=ON -DWarpX_QED=ON -DWarpX_EB=ON \
+        -DWarpX_PRECISION=DOUBLE -DWarpX_PARTICLE_PRECISION=DOUBLE \
+        -DWarpX_PYTHON_IPO=OFF -DpyAMReX_IPO=OFF -DBUILD_TESTING=OFF
+    grep -Fq '{{SOURCE_VERSION}}' build/Source/Utils/WarpXVersion.H
+    cmake --build build -j {{JOBS}}
+    cmake --build build --target pip_install -j {{JOBS}}
+    cmake --install build
+
+    # CMake leaves the short executable links in build/bin.
+    BIN="{{WARPX_PREFIX}}/bin"
+    DIMS="1d 2d 3d rz rcylinder rsphere"
+    for dim in $DIMS; do
+        cp -P "build/bin/warpx.$dim" "$BIN/"
+    done
+
+    CODEX_TEMP_CLEANUP=1 rm -rf {{CLEAN_ITEMS}}
+    for dim in $DIMS; do
+        test -x "$BIN/warpx.$dim"
+    done
+    python -m pip check
+
+%environment
+
+    export PATH="{{WARPX_PREFIX}}/bin:$PATH"
+    export LD_LIBRARY_PATH="{{WARPX_PREFIX}}/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
+%labels
+
+    pic.source.sha256 {{SOURCE_SHA256}}
+    pic.environment.sha256 {{ENV_SHA256}}
+    pic.build.options {{COMPILE_OPTIONS}}
+
+%runscript
+
+    exec "{{EXEC_NAME}}" "$@"

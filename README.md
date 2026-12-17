@@ -83,7 +83,8 @@ Important boundaries:
 - Sync scripts do not use `rsync --delete`.
 - Cluster upload excludes common large outputs unless `--all-files` is used.
 - Cleanup deletes only explicit junk after typed confirmation.
-- Container builds use `build --force` and may replace an existing SIF.
+- PIC builds use `--force` on a temporary SIF and replace the configured
+  image after checking it. Post-processing builds use `--force` directly.
 - Cluster Jupyter sessions use Slurm compute nodes, preserve token
   authentication, and never upload the configured SIF automatically.
 - Backup publishes one verified set in `backup/archlinux/data/github-current/`.
@@ -111,7 +112,7 @@ Important boundaries:
 ├── codex/                      # Windows and WSL Codex account switching
 ├── process/                    # ASR, translation, and subtitle burn-in
 ├── run/                        # PIC, cluster Jupyter, and local app runtimes
-│   └── jobsub/                 # EPOCH and Smilei Slurm submission examples
+│   └── jobsub/                 # EPOCH, Smilei and WarpX Slurm examples
 ├── sync/                       # NAS and cluster transfer workflows
 ├── transfer/                   # Cluster SSH-key deployment
 └── update/                     # Arch, iWAN, and Git update workflows
@@ -157,6 +158,9 @@ The corresponding aliases live in
 | `asr_mt` | ASR/translation/subtitle pipeline |
 | `run_epoch_1d`, `run_epoch_2d`, `run_epoch_3d` | EPOCH runners |
 | `run_smilei`, `run_smilei_spin` | Smilei runners |
+| `run_warpx` | WarpX Python/PICMI runner |
+| `run_warpx_1d`, `run_warpx_2d`, `run_warpx_3d` | WarpX native Cartesian runners |
+| `run_warpx_rz`, `run_warpx_rcylinder`, `run_warpx_rsphere` | WarpX native cylindrical and spherical runners |
 | `run_jupyter` | Slurm Jupyter session lifecycle |
 | `run_matlab_browser` | Local MATLAB Figure Browser, opens the browser by default |
 | `update_iwan` | iWAN route update |
@@ -216,6 +220,7 @@ nu process/asr_mt.nu --help
 bash run/run_pic.sh --help
 sh run/jobsub/epoch_jobsub.sh --help
 sh run/jobsub/smilei_jobsub.sh --help
+sh run/jobsub/warpx_jobsub.sh --help
 bash run/run_jupyter.sh --help
 bash run/run_matlab_browser.sh --help
 python3 -B codex/switch_codex_account.py --help
@@ -228,6 +233,7 @@ nu clean/clean_files.nu /path/to/project
 
 # Container configuration previews
 nu build_containers/pic/bd_pic_envs.nu smilei --dry-run
+nu build_containers/pic/bd_pic_envs.nu warpx --dry-run
 nu build_containers/pic/bd_pic_images.nu epoch2d --dry-run
 nu build_containers/pic/test_pic_images.nu all --dry-run
 nu build_containers/post_process/bd_post_process_images.nu epoch --dry-run
@@ -302,6 +308,20 @@ configured cluster and force-copies it to fixed WSL and Windows SSH targets.
 Review the source prefixes, destination names, and target directories before
 running it. Do not execute it as validation or expose key material in logs.
 
+## WarpX and Hybrid-PIC
+
+Run `bd_pic_envs warpx`, `bd_pic_images warpx`, then `test_pic_images warpx`.
+The first two update the selected images. Add `--dry-run` to preview each
+stage once its prerequisites exist. All three commands and `run_pic.sh`
+accept `--image-root PATH` for a separate image tree.
+
+One [WarpX 26.12 image](build_containers/README.md#warpx-2612) contains six
+native geometries and a Conda Python/PICMI environment. Select Hybrid-PIC
+in the input. `test_pic_images warpx` runs seven inputs with one and two MPI
+ranks. `test_pic_images all` checks all six program images before starting its
+24 runs. See [PIC smoke tests](build_containers/README.md#pic-smoke-tests)
+and [run targets](run/README.md#warpx-targets) for individual tests and runs.
+
 ## EPOCH Source and Image Scope
 
 The EPOCH builders and runners in this repository target only the Generic
@@ -310,9 +330,9 @@ source at `/home/yuhanjin/Source_Code/Epoch/Epoch_2025/epoch` and the Generic im
 Photon Probe or QED sources and SIF images are outside this reorganization and
 remain untouched.
 
-All standard EPOCH, Smilei, and Smilei-Spin build targets now use Intel MPI
-2021.3.0 with their existing GNU compiler backends. Rebuild environment images
-before program images; existing SIFs are not changed by this source update.
+All standard PIC build targets use Intel MPI 2021.3.0 with GNU compiler
+backends. Rebuild environment images before program images. Editing the
+scripts leaves existing SIFs unchanged.
 See [container builds](build_containers/README.md) and the
 [PIC Slurm examples](run/README.md#pic-slurm-examples) for cluster submission.
 

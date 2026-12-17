@@ -9,29 +9,33 @@ From: {{ENV_IMAGE}}
 
     export I_MPI_ROOT="{{MPI_ROOT}}"
     export SMILEICXX="$I_MPI_ROOT/bin/mpicxx"
-    export LD_LIBRARY_PATH="$I_MPI_ROOT/lib/release:$I_MPI_ROOT/lib:$I_MPI_ROOT/libfabric/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-    export HDF5_ROOT_DIR={{HDF5_ROOT}}
+    export HDF5_ROOT_DIR="{{HDF5_ROOT}}"
     export PYTHONEXE=python3
+    export PATH="$I_MPI_ROOT/bin:$PATH"
+    export LD_LIBRARY_PATH="$I_MPI_ROOT/lib/release:$I_MPI_ROOT/lib:$I_MPI_ROOT/libfabric/lib:$HDF5_ROOT_DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
-    BUILD_DIR="{{BUILD_DIR}}"
-    mkdir -p $BUILD_DIR
-    cd $BUILD_DIR
+    SOURCE_DIR="{{BUILD_DIR}}"
+    mkdir -p "$SOURCE_DIR"
+    cd "$SOURCE_DIR"
+    tar --no-same-owner -xzf "{{TAR_TARGET}}" --strip-components=1
+    CODEX_TEMP_CLEANUP=1 rm "{{TAR_TARGET}}"
 
-    tar -zxvf {{TAR_TARGET}} --strip-components 1
-    rm {{TAR_TARGET}}
-
-    echo "Cleaning up old build files..."
-    make clean
-
-    echo "Starting compilation..."
-    make -j {{JOBS}}
-
-    rm -rf {{CLEAN_ITEMS}}
+    # Upstream make clean removes BUILD_DIR.
+    make BUILD_DIR=build clean
+    make BUILD_DIR=build VERSION="{{SOURCE_VERSION}}" -j{{JOBS}}
+    test -x smilei_test
+    CODEX_TEMP_CLEANUP=1 rm -rf {{CLEAN_ITEMS}}
 
 %environment
 
-    export LD_LIBRARY_PATH={{HDF5_ROOT}}/lib:$LD_LIBRARY_PATH
-    export PATH={{BUILD_DIR}}:$PATH
+    export LD_LIBRARY_PATH="{{HDF5_ROOT}}/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    export PATH="{{BUILD_DIR}}:$PATH"
+
+%labels
+
+    pic.source.sha256 {{SOURCE_SHA256}}
+    pic.environment.sha256 {{ENV_SHA256}}
+    pic.build.options {{COMPILE_OPTIONS}}
 
 %runscript
 

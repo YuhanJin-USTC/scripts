@@ -19,7 +19,8 @@
 # TY: tyhcnormal (32/64 CPUs).
 #     Account shiyin, provider mlx, HOME /work/home/yuhanjin.
 # All sites: QoS user_yuhanjin. Select 32core or 64core for mixed partitions.
-# total_ranks = nodes * ranks_per_node; ranks_per_node * threads <= CPUs/node.
+# total_ranks = nodes * ranks_per_node. Keep ranks * threads within each node.
+# Full nodes with 4 threads per rank: 16 ranks on wzacnormal04, 32 on hfacnormal04.
 # Fill the header and paths, then submit from the case directory.
 # For TCP: sbatch --export=ALL,I_MPI_OFI_PROVIDER=tcp smilei_jobsub.sh
 
@@ -42,7 +43,7 @@ fi
 
 SMILEI_SIF="${HOME}/Code_Program/Smilei/Smilei_v5_1/Smilei_v5_1.sif"
 # Smilei-Spin: replace the SIF path with the following line.
-# SMILEI_SIF="${HOME}/Code_Program/Smilei_Spin/Smilei_Spin_v2_2_3D_interpolator/Smilei_Spin_v2_2_3D_interpolator.sif"
+# SMILEI_SIF="${HOME}/Code_Program/Smilei_Spin/Smilei_Spin_v2_2_New/Smilei_Spin.sif"
 HDF5_ROOT="/opt/.local/program/hdf5"
 SOURCE_INPUT="input.py"
 
@@ -68,6 +69,10 @@ export I_MPI_PIN_DOMAIN=omp
 module purge || exit $?
 module load mpi/intelmpi/2021.3.0 || exit $?
 module load singularity/3.7.3 || exit $?
+if [ -z "${I_MPI_ROOT:-}" ]; then
+  echo "[ERROR] Intel MPI module did not set I_MPI_ROOT." >&2
+  exit 1
+fi
 
 MPI_BIND="${I_MPI_ROOT}:${I_MPI_ROOT}:ro"
 MPI_LIBS="${I_MPI_ROOT}/lib/release:${I_MPI_ROOT}/lib:${I_MPI_ROOT}/libfabric/lib"
@@ -98,7 +103,7 @@ if [ ! -f "${SMILEI_SIF}" ]; then
 fi
 
 TIMESTAMP=$(date "+%Y%m%d_%H%M%S") || exit $?
-SOURCE_INPUT_NAME=$(basename "${SOURCE_INPUT}") || exit $?
+SOURCE_INPUT_NAME="${SOURCE_INPUT##*/}"
 INPUT_BASENAME="${SOURCE_INPUT_NAME%.*}"
 RESULT_DIR="Results_${INPUT_BASENAME}_${TIMESTAMP}_${SLURM_JOB_ID}"
 CASE_DIR_ABS=$(pwd -P) || exit $?
@@ -122,7 +127,7 @@ if ! mkdir "${RESULT_DIR_ABS}"; then
   echo "[ERROR] cannot create new result directory: ${RESULT_DIR_ABS}" >&2
   exit 1
 fi
-cp "${SOURCE_INPUT}" "${RESULT_DIR_ABS}/${SOURCE_INPUT_NAME}" || exit $?
+cp -- "${SOURCE_INPUT}" "${RESULT_DIR_ABS}/${SOURCE_INPUT_NAME}" || exit $?
 cd "${RESULT_DIR_ABS}" || exit 1
 
 echo "[2/2] Running Smilei."
@@ -132,7 +137,7 @@ mpiexec -n "${SLURM_NTASKS}" \
   --bind "${HOME}:${HOME}" \
   --pwd "${RESULT_DIR_ABS}" \
   "${SMILEI_SIF}" \
-  smilei "${SOURCE_INPUT_NAME}"
+  smilei "./${SOURCE_INPUT_NAME}"
 RUN_STATUS=$?
 
 if [ "${RUN_STATUS}" -ne 0 ]; then

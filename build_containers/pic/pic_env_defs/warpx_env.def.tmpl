@@ -1,0 +1,105 @@
+Bootstrap: docker
+From: {{DOCKER_IMAGE}}
+
+%files
+
+    dependencies.json {{HDF5_SOURCE_DIR}}/dependencies.json
+    requirements.txt {{HDF5_SOURCE_DIR}}/requirements.txt
+    requirements_mpi.txt {{HDF5_SOURCE_DIR}}/requirements_mpi.txt
+
+%post
+
+    export DEBIAN_FRONTEND=noninteractive
+    export TZ=Asia/Shanghai
+    ln -snf "/usr/share/zoneinfo/$TZ" /etc/localtime
+    echo "$TZ" >/etc/timezone
+
+    apt-get update && apt-get install -y ca-certificates gnupg wget tzdata
+    wget -qO- https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB \
+        | gpg --batch --dearmor -o /usr/share/keyrings/oneapi-archive-keyring.gpg
+    echo "deb [arch=amd64 signed-by=/usr/share/keyrings/oneapi-archive-keyring.gpg] https://apt.repos.intel.com/oneapi all main" >/etc/apt/sources.list.d/oneapi.list
+    apt-get update && apt-get install -y {{APT_PACKAGES}}
+
+    # Keep Intel MPI and parallel HDF5 outside the Conda solver.
+    ENV_DIR="{{CONDA_PREFIX}}"
+    mamba create -y -n "${ENV_DIR##*/}" --override-channels --strict-channel-priority \
+        -c "{{CONDA_CHANNEL}}" python=3.12 cmake ninja make pkg-config \
+        blaspp lapackpp libboost-devel 'fftw=*=nompi_*' 'libblas=*=*openblas' libgomp \
+        numpy scipy pandas matplotlib-base dill pip python-build packaging setuptools wheel cython pkgconfig
+    mamba clean --all --yes
+
+    export I_MPI_ROOT="{{MPI_ROOT}}"
+    export CONDA_PREFIX="$ENV_DIR"
+    export PATH="$CONDA_PREFIX/bin:$I_MPI_ROOT/bin:{{HDF5_PREFIX}}/bin:$PATH"
+    export LD_LIBRARY_PATH="$I_MPI_ROOT/lib/release:$I_MPI_ROOT/lib:$I_MPI_ROOT/libfabric/lib:{{HDF5_PREFIX}}/lib:$CONDA_PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    export PIP_INDEX_URL="{{PIP_INDEX}}" PIP_NO_CACHE_DIR=1
+
+    cd {{HDF5_SOURCE_DIR}}
+    wget https://github.com/HDFGroup/hdf5/releases/download/hdf5_{{HDF5_VERSION}}/hdf5-{{HDF5_VERSION}}.tar.gz
+    tar -xzf hdf5-{{HDF5_VERSION}}.tar.gz
+    CODEX_TEMP_CLEANUP=1 rm hdf5-{{HDF5_VERSION}}.tar.gz
+
+    cd hdf5-{{HDF5_VERSION}}
+    ./configure --prefix={{HDF5_PREFIX}} --enable-parallel \
+      --with-pic --enable-shared --enable-build-mode=production \
+      --disable-sharedlib-rpath --enable-static CC="$I_MPI_ROOT/bin/mpicc" FC="$I_MPI_ROOT/bin/mpif90"
+    make -j {{JOBS}}
+    make install
+    h5pcc -showconfig | grep -Eq "Parallel HDF5: +yes"
+
+    cd {{HDF5_SOURCE_DIR}}
+    CODEX_TEMP_CLEANUP=1 rm -rf "hdf5-{{HDF5_VERSION}}"
+
+    # Keep the WarpX source dependencies for offline builds.
+    wget -O amrex.tar.gz https://github.com/AMReX-Codes/amrex/archive/{{AMREX_REF}}.tar.gz
+    wget -O pyamrex.tar.gz https://github.com/AMReX-Codes/pyamrex/archive/{{PYAMREX_REF}}.tar.gz
+    wget -O picsar.tar.gz https://github.com/ECP-WarpX/picsar/archive/{{PICSAR_REF}}.tar.gz
+    wget -O pybind11.tar.gz https://github.com/pybind/pybind11/archive/{{PYBIND11_REF}}.tar.gz
+    wget -O openpmd.tar.gz https://github.com/openPMD/openPMD-api/archive/{{OPENPMD_VERSION}}.tar.gz
+    for name in amrex pyamrex picsar pybind11 openpmd; do
+        mkdir "$name"
+        tar --no-same-owner -xzf "$name.tar.gz" --strip-components=1 -C "$name"
+        CODEX_TEMP_CLEANUP=1 rm "$name.tar.gz"
+    done
+
+    # Build both Python extensions with the same MPI as HDF5.
+    MPI4PY_BUILD_MPICC="$I_MPI_ROOT/bin/mpicc" python -m pip install \
+        --no-build-isolation --no-binary=mpi4py mpi4py
+    CC="$I_MPI_ROOT/bin/mpicc" HDF5_MPI=ON HDF5_DIR="{{HDF5_PREFIX}}" \
+        python -m pip install --no-build-isolation --no-binary=h5py h5py
+
+    cmake -S openpmd -B openpmd/build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX="$CONDA_PREFIX" -DCMAKE_INSTALL_LIBDIR=lib \
+        -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF \
+        -DCMAKE_C_COMPILER="$I_MPI_ROOT/bin/mpicc" -DCMAKE_CXX_COMPILER="$I_MPI_ROOT/bin/mpicxx" \
+        -DHDF5_ROOT={{HDF5_PREFIX}} -DHDF5_PREFER_PARALLEL=ON -DopenPMD_USE_HDF5=ON \
+        -DopenPMD_USE_MPI=ON -DopenPMD_USE_ADIOS2=OFF -DopenPMD_USE_PYTHON=ON \
+        -DPython_EXECUTABLE="$CONDA_PREFIX/bin/python" -DopenPMD_pybind11_src={{HDF5_SOURCE_DIR}}/pybind11 \
+        -DopenPMD_BUILD_SHARED_LIBS=ON -DopenPMD_BUILD_TESTING=OFF \
+        -DopenPMD_BUILD_EXAMPLES=OFF -DopenPMD_BUILD_CLI_TOOLS=OFF
+    cmake --build openpmd/build --target install -j {{JOBS}}
+    CODEX_TEMP_CLEANUP=1 rm -rf openpmd
+
+    python -m pip install -r requirements_mpi.txt -r pyamrex/requirements.txt 'pydantic>=2' openPMD-viewer yt
+    python -m pip check
+    MPI4PY_RC_INITIALIZE=0 python -c 'import h5py, openpmd_api, sys; sys.exit(not h5py.get_config().mpi)'
+
+    # Remove standalone MPI debug symbols.
+    CODEX_TEMP_CLEANUP=1 rm -f \
+        "{{MPI_ROOT}}/lib/release/libmpi.dbg" \
+        "{{MPI_ROOT}}/lib/release_mt/libmpi.dbg" \
+        "{{MPI_ROOT}}/lib/debug/libmpi.dbg" \
+        "{{MPI_ROOT}}/lib/debug_mt/libmpi.dbg"
+
+    apt-get clean
+    CODEX_TEMP_CLEANUP=1 rm -rf /var/lib/apt/lists/*
+
+%environment
+
+    export I_MPI_ROOT="{{MPI_ROOT}}"
+    export CONDA_PREFIX="{{CONDA_PREFIX}}"
+    export CONDA_DEFAULT_ENV="${CONDA_PREFIX##*/}"
+    export PYTHONNOUSERSITE=1
+    export PATH="$CONDA_PREFIX/bin:$I_MPI_ROOT/bin:{{HDF5_PREFIX}}/bin:$PATH"
+    export LD_LIBRARY_PATH="$I_MPI_ROOT/lib/release:$I_MPI_ROOT/lib:$I_MPI_ROOT/libfabric/lib:{{HDF5_PREFIX}}/lib:$CONDA_PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    export FI_PROVIDER_PATH="${FI_PROVIDER_PATH:-$I_MPI_ROOT/libfabric/lib/prov}"

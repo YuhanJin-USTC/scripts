@@ -31,7 +31,7 @@ step() {
 
 usage() {
   printf '%s\n' \
-    "Usage: $0 <target> <input> [mpi_procs]" \
+    "Usage: $0 <target> <input> [mpi_procs] [--image-root PATH]" \
     "" \
     "Run a PIC input locally inside the configured Apptainer image." \
     "" \
@@ -41,17 +41,24 @@ usage() {
     "  epoch3d      EPOCH 3D Generic build." \
     "  smilei       Smilei." \
     "  smilei_spin  Smilei-Spin." \
+    "  warpx        WarpX Python/PICMI script." \
+    "  warpx1d, warpx2d, warpx3d, warpxrz, warpxrcylinder, warpxrsphere" \
+    "               WarpX native input for the selected geometry." \
     "" \
     "Arguments:" \
-    "  input        EPOCH input deck or Smilei namelist." \
+    "  input        EPOCH deck, Smilei namelist, or WarpX script or input file." \
+    "               Only this file is staged. The target selects the executable." \
     "  mpi_procs    MPI process count. Default: 1." \
     "" \
     "Options:" \
-    "  -h, --help   Show this help." \
+    "  --image-root PATH   Use the PIC images under PATH (default: $IMAGE_ROOT)." \
+    "  -h, --help          Show this help." \
     "" \
     "Examples:" \
     "  $0 epoch2d inputs/test.deck 8" \
-    "  $0 smilei inputs/tst1d.py 8"
+    "  $0 smilei inputs/tst1d.py 8" \
+    "  $0 warpx inputs/input.py 4" \
+    "  $0 warpx2d inputs/inputs_2d 4 --image-root /path/to/images"
 }
 
 print_header() {
@@ -68,51 +75,69 @@ print_header() {
   echo ""
 }
 
-if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+IMAGE_ROOT="/home/yuhanjin/Code_Program"
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ||
+      ( $# -eq 2 && ( "$2" == "-h" || "$2" == "--help" ) ) ]]; then
   usage
   exit 0
 fi
 
-if [[ $# -lt 2 || $# -gt 3 ]]; then
-  usage
+if [[ $# -lt 2 || $# -gt 5 ]]; then
+  usage >&2
   exit 1
 fi
 
 TARGET="$1"
 INPUT_ARG="$2"
-MPI_PROCS="${3:-1}"
-MPI_ENV='export FI_PROVIDER_PATH="${FI_PROVIDER_PATH:-$I_MPI_ROOT/libfabric/lib/prov}"'
+shift 2
+MPI_PROCS=1
+if [[ $# -gt 0 && "$1" != "--image-root" ]]; then
+  MPI_PROCS="$1"
+  shift
+fi
+if [[ $# -gt 0 ]]; then
+  if [[ $# -ne 2 || "$1" != "--image-root" || -z "${2:-}" ]]; then
+    status ERROR "Expected --image-root PATH after the input and optional MPI count."
+    exit 1
+  fi
+  IMAGE_ROOT="$2"
+fi
+if [[ ! "$MPI_PROCS" =~ ^[1-9][0-9]*$ ]]; then
+  status ERROR "MPI process count must be a positive integer."
+  exit 1
+fi
 
 case "$TARGET" in
-  epoch1d)
+  epoch1d|epoch2d|epoch3d)
     FAMILY="epoch"
-    DISPLAY_NAME="EPOCH 1D"
-    SIF_PATH="/home/yuhanjin/Code_Program/Epoch/Epoch1d/epoch_epoch1d.sif"
-    EXECUTABLE="epoch1d"
-    ;;
-  epoch2d)
-    FAMILY="epoch"
-    DISPLAY_NAME="EPOCH 2D"
-    SIF_PATH="/home/yuhanjin/Code_Program/Epoch/Epoch2d/epoch_epoch2d.sif"
-    EXECUTABLE="epoch2d"
-    ;;
-  epoch3d)
-    FAMILY="epoch"
-    DISPLAY_NAME="EPOCH 3D"
-    SIF_PATH="/home/yuhanjin/Code_Program/Epoch/Epoch3d/epoch_epoch3d.sif"
-    EXECUTABLE="epoch3d"
+    DIM="${TARGET#epoch}"
+    DISPLAY_NAME="EPOCH ${DIM^^}"
+    IMAGE="Epoch/Epoch${DIM}/epoch_${TARGET}.sif"
+    EXECUTABLE="$TARGET"
     ;;
   smilei)
     FAMILY="smilei"
     DISPLAY_NAME="Smilei"
-    SIF_PATH="/home/yuhanjin/Code_Program/Smilei/Smilei_v5_1/Smilei_v5_1.sif"
+    IMAGE="Smilei/Smilei_v5_1/Smilei_v5_1.sif"
     EXECUTABLE="smilei"
     ;;
   smilei_spin)
     FAMILY="smilei"
     DISPLAY_NAME="Smilei-Spin"
-    SIF_PATH="/home/yuhanjin/Code_Program/Smilei_Spin/Smilei_Spin_v2_2_New/Smilei_Spin.sif"
+    IMAGE="Smilei_Spin/Smilei_Spin_v2_2_New/Smilei_Spin.sif"
     EXECUTABLE="smilei"
+    ;;
+  warpx|warpx1d|warpx2d|warpx3d|warpxrz|warpxrcylinder|warpxrsphere)
+    FAMILY="warpx"
+    IMAGE="WarpX/WarpX_v26_12/WarpX_v26_12.sif"
+    if [[ "$TARGET" == "warpx" ]]; then
+      DISPLAY_NAME="WarpX PICMI"
+      EXECUTABLE="/opt/conda/envs/warpx-cpu-intelmpi-dev/bin/python"
+    else
+      DIM="${TARGET#warpx}"
+      DISPLAY_NAME="WarpX ${DIM^^}"
+      EXECUTABLE="/opt/warpx/bin/warpx.$DIM"
+    fi
     ;;
   *)
     status ERROR "Unknown target: $TARGET."
@@ -126,13 +151,14 @@ if [[ ! -f "$INPUT_ARG" ]]; then
   exit 1
 fi
 
-INPUT_PATH=$(realpath "$INPUT_ARG")
+INPUT_PATH=$(realpath -- "$INPUT_ARG")
 
-if [[ ! "$MPI_PROCS" =~ ^[1-9][0-9]*$ ]]; then
-  status ERROR "MPI process count must be a positive integer."
+if [[ ! -d "$IMAGE_ROOT" || "$IMAGE_ROOT" -ef / ]]; then
+  status ERROR "Invalid image root: $IMAGE_ROOT."
   exit 1
 fi
 
+SIF_PATH="$(realpath -e -- "$IMAGE_ROOT")/$IMAGE"
 if [[ ! -f "$SIF_PATH" ]]; then
   status ERROR "Container image not found: $SIF_PATH."
   exit 1
@@ -143,47 +169,46 @@ if ! command -v apptainer >/dev/null 2>&1; then
   exit 1
 fi
 
-INPUT_NAME=$(basename "$INPUT_PATH")
+INPUT_NAME="${INPUT_ARG##*/}"
 INPUT_BASE="${INPUT_NAME%.*}"
 TIMESTAMP=$(date "+%Y%m%d_%H%M%S")
 RESULT_DIR="Results_${INPUT_BASE}_${TIMESTAMP}"
 
 print_header
 
-# Stage the input in an isolated result directory.
+step "[1/2] Staging input."
 if ! mkdir "$RESULT_DIR"; then
   status ERROR "Cannot create new result directory: $RESULT_DIR."
   exit 1
 fi
-cp "$INPUT_PATH" "$RESULT_DIR/$INPUT_NAME"
+cp -- "$INPUT_PATH" "$RESULT_DIR/$INPUT_NAME"
 
 if [[ "$FAMILY" == "epoch" && "$INPUT_NAME" != "input.deck" ]]; then
-  cp "$INPUT_PATH" "$RESULT_DIR/input.deck"
+  cp -- "$INPUT_PATH" "$RESULT_DIR/input.deck"
 fi
 
 cd "$RESULT_DIR"
-RUN_PATH=$(pwd)
-
-if [[ "$FAMILY" == "epoch" ]]; then
-  if [[ "$MPI_PROCS" -gt 1 ]]; then
-    step "Running $EXECUTABLE with MPI."
-    apptainer exec --bind "$RUN_PATH:/work" "$SIF_PATH" \
-      sh -lc "$MPI_ENV; cd /work && printf '.\n' | mpirun -np $MPI_PROCS $EXECUTABLE"
-  else
-    step "Running $EXECUTABLE."
-    apptainer exec --bind "$RUN_PATH:/work" "$SIF_PATH" \
-      sh -lc "$MPI_ENV; cd /work && printf '.\n' | $EXECUTABLE"
-  fi
-else
-  if [[ "$MPI_PROCS" -gt 1 ]]; then
-    step "Running $EXECUTABLE with MPI."
-    apptainer exec --bind "$RUN_PATH:$RUN_PATH" --pwd "$RUN_PATH" "$SIF_PATH" \
-      sh -c "$MPI_ENV; exec \"\$@\"" sh mpirun -np "$MPI_PROCS" "$EXECUTABLE" "$INPUT_NAME"
-  else
-    step "Running $EXECUTABLE."
-    apptainer exec --bind "$RUN_PATH:$RUN_PATH" --pwd "$RUN_PATH" "$SIF_PATH" \
-      sh -c "$MPI_ENV; exec \"\$@\"" sh "$EXECUTABLE" "$INPUT_NAME"
-  fi
+RUN_PATH=$(pwd -P)
+WORK_DIR="$RUN_PATH"
+MPI_ENV='export FI_PROVIDER_PATH="${FI_PROVIDER_PATH:-$I_MPI_ROOT/libfabric/lib/prov}"'
+RUN_CMD=("$EXECUTABLE")
+if [[ "$MPI_PROCS" -gt 1 ]]; then
+  RUN_CMD=(mpirun -np "$MPI_PROCS" "$EXECUTABLE")
 fi
+if [[ "$FAMILY" == "epoch" ]]; then
+  WORK_DIR=/work
+  LAUNCH='printf ".\n" | "$@"'
+else
+  RUN_CMD+=("./$INPUT_NAME")
+  LAUNCH='exec "$@"'
+fi
+
+step "[2/2] Running $DISPLAY_NAME."
+apptainer exec --bind "$RUN_PATH:$WORK_DIR" --pwd "$WORK_DIR" "$SIF_PATH" \
+  sh -c "$MPI_ENV; $LAUNCH" sh "${RUN_CMD[@]}" || {
+    result=$?
+    status ERROR "$DISPLAY_NAME exited with status $result."
+    exit "$result"
+  }
 
 status OK "Run completed. Output: $(pwd)"

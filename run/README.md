@@ -6,15 +6,13 @@ the local Figure_Browser entry point.
 
 ## PIC Runs
 
-`run_pic.sh` is the unified launcher for EPOCH, Smilei, and Smilei-Spin
+`run_pic.sh` is the unified launcher for EPOCH, Smilei, Smilei-Spin and WarpX
 Apptainer runs on one local host. Use the Slurm examples for multi-node runs.
 
 ## Usage
 
 ```bash
-bash run/run_pic.sh \
-  <epoch1d|epoch2d|epoch3d|smilei|smilei_spin> \
-  <input_file> [mpi_procs]
+bash run/run_pic.sh <target> <input_file> [mpi_procs] [--image-root PATH]
 ```
 
 Examples:
@@ -22,10 +20,49 @@ Examples:
 ```bash
 bash run/run_pic.sh epoch2d /path/to/input.deck 8
 bash run/run_pic.sh smilei /path/to/namelist.py 4
+bash run/run_pic.sh warpx /path/to/hybrid.py 8
+bash run/run_pic.sh warpx2d /path/to/inputs_2d 8
+bash run/run_pic.sh warpx /path/to/hybrid.py 2 --image-root /path/to/images
 ```
 
+The default image root is `/home/yuhanjin/Code_Program`. Pass the same
+`--image-root PATH` as the PIC builders to use a separate set of SIFs.
+The root must be an existing directory other than `/`. A missing image
+stops the run before staging. The launcher only searches the selected root.
+
 The Nushell aliases `run_epoch_1d`, `run_epoch_2d`, `run_epoch_3d`,
-`run_smilei`, and `run_smilei_spin` preselect the corresponding target.
+`run_smilei`, and `run_smilei_spin` select `epoch1d`, `epoch2d`, `epoch3d`,
+`smilei`, and `smilei_spin`, respectively.
+
+### WarpX Targets
+
+All targets use the [same WarpX image](../build_containers/README.md#warpx-2612).
+The target selects the executable. Supply the matching native geometry or
+define the grid in the PICMI script.
+
+| Nushell alias | Local target and Slurm `WARPX_TARGET` | Program in the image |
+| --- | --- | --- |
+| `run_warpx` | `warpx` | `/opt/conda/envs/warpx-cpu-intelmpi-dev/bin/python` |
+| `run_warpx_1d` | `warpx1d` | `warpx.1d` |
+| `run_warpx_2d` | `warpx2d` | `warpx.2d` |
+| `run_warpx_3d` | `warpx3d` | `warpx.3d` |
+| `run_warpx_rz` | `warpxrz` | `warpx.rz` |
+| `run_warpx_rcylinder` | `warpxrcylinder` | `warpx.rcylinder` |
+| `run_warpx_rsphere` | `warpxrsphere` | `warpx.rsphere` |
+
+WarpX 26.12's PICMI loader supports 1D, 2D, 3D and RZ. Use the native
+targets for RCYLINDER and RSPHERE. Hybrid-PIC uses a single mesh level
+and only mode zero in RZ. See the [native XZ input](../build_containers/pic/pic_test_inputs/warpx2d/inputs_2d)
+and [PICMI example](../build_containers/pic/pic_test_inputs/warpx_picmi/smoke.py).
+Local and Slurm PICMI runs use the same Conda Python as the WarpX build.
+`test_pic_images warpx` covers all seven inputs. Use
+`test_pic_images warpx_picmi` for PICMI alone.
+
+Both launchers copy only the main input and preserve its supplied filename,
+including the name of a symbolic link. They resolve relative paths from the
+new result directory. For multi-file cases,
+make the dependent files accessible inside the container and reference those
+paths explicitly. Sibling modules and data files are not copied automatically.
 
 ## Behavior
 
@@ -35,26 +72,28 @@ invocation directory and preserves the exact input used. EPOCH retains the
 original filename plus the container-required `input.deck`.
 An existing result directory causes an error before any input is copied.
 
+Local MPI runs use the image's Intel MPI launcher and libraries.
 The launcher sets `FI_PROVIDER_PATH` to `$I_MPI_ROOT/libfabric/lib/prov`
 inside the container only when unset or empty. This also supports existing
 Intel MPI SIFs whose environment omitted the provider path. Explicit provider
 paths, fabric selection, and production OpenMP settings are preserved.
 
-EPOCH binds the result directory to `/work`. Smilei and Smilei-Spin explicitly
+EPOCH binds the result directory to `/work`. Both Smilei variants and WarpX
 bind it at the same absolute path and use that path as the container working
-directory. The output location and result naming are unchanged.
+directory. The local result directory is `Results_<input>_<timestamp>`.
 
 The EPOCH targets use only the Generic images `epoch_epoch1d.sif`,
 `epoch_epoch2d.sif`, and `epoch_epoch3d.sif`. Photon Probe and QED sources
 and SIFs remain outside this workflow and untouched.
 
-The launcher is real-only. It has no dry-run mode and must not be used for
-validation.
+The launcher always runs the supplied input. To preview a standard smoke
+test, use `test_pic_images <target> --dry-run`.
 
 ## PIC Slurm Examples
 
-Copy [epoch_jobsub.sh](jobsub/epoch_jobsub.sh) or
-[smilei_jobsub.sh](jobsub/smilei_jobsub.sh) into the case directory. Fill every
+Copy [epoch_jobsub.sh](jobsub/epoch_jobsub.sh),
+[smilei_jobsub.sh](jobsub/smilei_jobsub.sh) or
+[warpx_jobsub.sh](jobsub/warpx_jobsub.sh) into the case directory. Fill every
 `<...>` value in the active `#SBATCH` header, then edit the input and SIF paths
 near the top of the script. Enable and fill the commented constraint directive
 when selecting a CPU type in a mixed partition.
@@ -63,10 +102,12 @@ when selecting a CPU type in a mixed partition.
 # Safe help from this repository
 sh run/jobsub/epoch_jobsub.sh --help
 sh run/jobsub/smilei_jobsub.sh --help
+sh run/jobsub/warpx_jobsub.sh --help
 
 # Real submission from the prepared case directory
 sbatch epoch_jobsub.sh
 sbatch smilei_jobsub.sh
+sbatch warpx_jobsub.sh
 ```
 
 The scripts contain no fixed production allocation. Set total ranks to nodes
@@ -75,9 +116,26 @@ node's CPU count. `SLURM_NTASKS` supplies MPI ranks and `SLURM_CPUS_PER_TASK`
 supplies OpenMP threads. The scripts retain `OMP_SCHEDULE=dynamic`,
 `OMP_PROC_BIND=true`, and `I_MPI_PIN_DOMAIN=omp`.
 
-The following settings were checked through read-only SSH queries on
-2026-11-11. All three sites provide `mpi/intelmpi/2021.3.0` and
-`singularity/3.7.3`; the user QoS is `user_yuhanjin`.
+For a full node, multiply ranks per node by threads per rank to match the
+node's CPU count. These examples use `--nodes=2` and one thread per rank
+for EPOCH or four for Smilei, Smilei-Spin and WarpX.
+
+| Partition | Program | `--ntasks` | `--ntasks-per-node` | `--cpus-per-task` |
+| --- | --- | ---: | ---: | ---: |
+| `wzacnormal04` | EPOCH | 128 | 64 | 1 |
+| `wzacnormal04` | Smilei, Smilei-Spin, WarpX | 32 | 16 | 4 |
+| `hfacnormal01`, `hfacnormal02`, `hfacnormal04` | EPOCH | 256 | 128 | 1 |
+| `hfacnormal01`, `hfacnormal02`, `hfacnormal04` | Smilei, Smilei-Spin, WarpX | 64 | 32 | 4 |
+
+For Smilei and Smilei-Spin, use at least as many patches as MPI ranks times
+OpenMP threads to give each thread a patch. A smaller smoke case can start
+and finish correctly while reporting underused resources. For WarpX, size
+the domain and mesh blocks for the rank count before scaling a local input.
+
+Read-only SSH queries on 2026-11-11 covered all three sites. The
+2026-12-17 check confirmed 64 CPUs per node on `wzacnormal04` and 128 on
+`hfacnormal04`, with one hardware thread per core. All three sites provide
+`mpi/intelmpi/2021.3.0` and `singularity/3.7.3`. The user QoS is `user_yuhanjin`.
 
 | Cluster | Partition | CPUs/node | Constraint | Account | Provider |
 | --- | --- | --- | --- | --- | --- |
@@ -89,18 +147,19 @@ The following settings were checked through read-only SSH queries on
 | HF | `hfacnormal04` | 128 | none required | `ac58qn21ek` | `psm2` |
 | TY | `tyhcnormal` | 32 or 64 | `32core` or `64core` | `shiyin` | `mlx` |
 
-The provider defaults extend the original test script's WZ `wzacnormal`, HF
-`hfacnormal04`, and TY `tyhcnormal` settings. The added partitions have not been
-run-tested; available modules and libraries do not prove compute-node fabric
-compatibility or performance. An explicit provider override is retained:
+Use `sbatch --test-only` with a filled template to check the resource request
+before submission. Actual provider selection and cross-node communication
+require a compute job. To request TCP explicitly, use one of these commands.
 
 ```bash
 sbatch --export=ALL,I_MPI_OFI_PROVIDER=tcp epoch_jobsub.sh
 sbatch --export=ALL,I_MPI_OFI_PROVIDER=tcp smilei_jobsub.sh
+sbatch --export=ALL,I_MPI_OFI_PROVIDER=tcp warpx_jobsub.sh
 ```
 
 There is no automatic TCP fallback. One host `mpiexec` launches the container
-processes. The scripts bind the host Intel MPI directory read-only, add
+processes. The templates put the host MPI libraries first in the container
+library path. The scripts bind the host Intel MPI directory read-only, add
 `/opt/hpc/software/mpi/hpcx/v2.11.0/ucx_without_rocm` for `mlx`, or bind
 `/lib64/libpsm2.so.2` into the container for `psm2`. Smilei also retains
 `/opt/.local/program/hdf5/lib` in the container library path.
@@ -108,7 +167,7 @@ processes. The scripts bind the host Intel MPI directory read-only, add
 `HOME` is `/work/home/yuhanjin` on WZ/TY and `/public/home/yuhanjin` on HF.
 The scripts bind this directory at the same container path. Submit from the
 case directory under that home; input and result paths use the submission
-working directory. Both scripts create a new
+working directory. All three scripts create a new
 `Results_<input>_<timestamp>_<jobid>` directory and refuse to reuse an existing
 one. Slurm logs remain `out_%j.log` and `err_%j.log`.
 
@@ -122,8 +181,15 @@ contains `./`, preserving the test runner's output selection.
 
 Smilei defaults to `input.py` and the standard Smilei SIF. The script includes
 the alternate Smilei-Spin SIF path as a comment. The input is copied unchanged
-into the result directory. Both examples preserve a nonzero simulation exit
-status and retain failed run files for diagnosis.
+into the result directory.
+
+WarpX defaults to `WARPX_TARGET="warpx"`, `SOURCE_INPUT="input.py"` and
+`WARPX_SIF="$HOME/Code_Program/WarpX/WarpX_v26_12/WarpX_v26_12.sif"`.
+For a native XZ case, set `WARPX_TARGET="warpx2d"` and `SOURCE_INPUT="inputs_2d"`.
+The host MPI and provider libraries precede the image's WarpX, Python,
+openPMD, HDF5 and BLAS/LAPACK libraries. Stage the program SIF on each
+cluster separately before submission. All examples propagate a nonzero
+simulation exit status and retain failed run files for diagnosis.
 
 Rebuild the environment and program images with the updated Intel MPI
 [container workflow](../build_containers/README.md) before using these examples.
@@ -230,6 +296,7 @@ Run:
 bash -n run/run_pic.sh
 sh -n run/jobsub/epoch_jobsub.sh
 sh -n run/jobsub/smilei_jobsub.sh
+sh -n run/jobsub/warpx_jobsub.sh
 bash -n run/run_jupyter.sh
 bash -n run/jupyter_job.sh
 bash -n run/run_matlab_browser.sh
