@@ -35,6 +35,7 @@ tools required by the workflow being used.
 | Domain | Required tools or resources |
 | --- | --- |
 | Core scripts | Bash, Nushell, standard Linux utilities |
+| Codex accounts | Arch WSL, Python 3.11+, `ps`, Windows PowerShell, the ChatGPT desktop app and its Windows and WSL CLIs |
 | Container builds | Apptainer or Singularity, `sudo`, configured source and image paths |
 | PIC runs | Apptainer and the configured SIF images |
 | PIC Slurm examples | Slurm, Intel MPI 2021.3.0, Singularity 3.7.3, and rebuilt PIC SIF images |
@@ -62,6 +63,7 @@ any command.
 | `sync/fast_cluster2windows.nu` | Local filter plan | HF/TY/WZ `--run` uses SSH metadata and Rayfile payloads; only WZ has live fixture acceptance |
 | `sync/fast_windows2cluster.nu` | Local command preview | Add `--run` |
 | `clean/clean_files.nu` | Preview | Add `--run`, then type `DELETE` |
+| `codex/switch_codex_account.py` | Local status without a target, preview with a target | Add `--run` from a separate WSL terminal |
 | Container image builders | **Real build** | Add `--dry-run` to preview |
 | PIC image smoke tests | **Real test** | Add `--dry-run` to preview |
 | PIC Slurm examples | **Real job** | Fill the header placeholders and paths, then submit with `sbatch` |
@@ -106,6 +108,7 @@ Important boundaries:
 │   ├── pic/                    # PIC environment/program builders and tests
 │   └── post_process/           # Jupyter post-processing image builder
 ├── clean/                      # Protected junk cleanup
+├── codex/                      # Windows and WSL Codex account switching
 ├── process/                    # ASR, translation, and subtitle burn-in
 ├── run/                        # PIC, cluster Jupyter, and local app runtimes
 │   └── jobsub/                 # EPOCH and Smilei Slurm submission examples
@@ -118,6 +121,7 @@ Detailed guides:
 
 - [Arch backup and restore](backup/README.md)
 - [Container builds](build_containers/README.md)
+- [Codex account switching](#codex-account-switching)
 - [ASR and media processing](process/README.md)
 - [PIC, Jupyter, and local app runs](run/README.md)
 - [NAS and cluster sync](sync/README.md)
@@ -141,6 +145,7 @@ The corresponding aliases live in
 | `fclst2win` | Offline plan; HF/TY/WZ fast download with `--run`; HF/TY not live-tested |
 | `fwin2clst` | Cluster fast upload, local preview by default |
 | `clean_files` | Protected junk cleanup |
+| `switch_codex` | Check or switch the ChatGPT account and workspace used by Windows and WSL Codex |
 | `bd_pic_envs` | PIC environment-image build |
 | `bd_pic_images` | PIC program-image build |
 | `bd_post_process_images` | EPOCH Jupyter image build |
@@ -213,6 +218,7 @@ sh run/jobsub/epoch_jobsub.sh --help
 sh run/jobsub/smilei_jobsub.sh --help
 bash run/run_jupyter.sh --help
 bash run/run_matlab_browser.sh --help
+python3 -B codex/switch_codex_account.py --help
 
 # Preview modes; external reads may still occur
 bash update/update_archlinux.sh
@@ -226,6 +232,50 @@ nu build_containers/pic/bd_pic_images.nu epoch2d --dry-run
 nu build_containers/pic/test_pic_images.nu all --dry-run
 nu build_containers/post_process/bd_post_process_images.nu epoch --dry-run
 ```
+
+## Codex Account Switching
+
+Use a separate WSL terminal, such as Windows Terminal running Nushell. Quit
+the desktop app only after your tasks finish. Its integrated terminal may
+close with it. The alias calls `python3 -B ~/scripts/codex/switch_codex_account.py`.
+
+```nu
+switch_codex                       # Same as --status
+switch_codex --status              # Compare local accounts and workspaces
+switch_codex yj                    # Preview, same as --dry-run or -n
+switch_codex woehlertlilchris -n   # Full email prefix also accepted
+switch_codex yj --run              # Switch both to yuhanjin1005
+switch_codex wc --run              # Switch both to woehlertlilchris
+switch_codex --help
+```
+
+The two targets are `yj` / `yuhanjin1005` and `wc` / `woehlertlilchris`.
+The script's `ACCOUNTS` mapping contains the full email addresses in plain text.
+Publishing the script also publishes these addresses.
+
+Status and previews check the local processes and file-based ChatGPT logins
+in `D:\Software\Codex\Data` and `/home/yuhanjin/.local/share/codex-wsl`.
+They never invoke Codex, refresh credentials or contact the account service.
+Status returns a nonzero exit code if either login is missing or the two
+identities differ. This checks cached identity only. It cannot confirm live
+session billing or remaining quota.
+
+With `--run`, the script waits for you to quit the desktop app and Codex
+backends. It never stops them. Windows signs in first when needed. WSL then
+uses its own login if the account or workspace differs. Select the requested
+account and the same workspace in each browser prompt (up to two). The
+Windows workspace is the reference. Matching logins are skipped.
+
+Only the native Codex login commands update credentials and may write their
+own login logs. The script never copies credentials between systems. It
+reopens the desktop app only if it was running initially and both local
+identities match, then checks them again. Unknown accounts, unreadable
+identities and unsupported credential stores stop the switch.
+
+Press Ctrl+C to cancel. Completed logins remain in effect after cancellation
+or partial failure. Check `switch_codex --status`, then repeat the same
+`--run` command to finish. If the app stayed closed, open it manually after
+verification. Check the profile and workspace before starting new work.
 
 ## Protected Cleanup
 
@@ -291,6 +341,10 @@ The Python check compiles in memory and does not create `__pycache__`. A
 PowerShell parse uses the Windows executable but must not execute the updater.
 Inspect help or a preview only after confirming that the path does not trigger
 external reads outside the authorized scope.
+
+For Codex account switching, use static checks and synthetic in-memory
+identities and process results. Never sign in, sign out, switch a real account
+or restart the desktop app for validation.
 
 ## Coding-Agent Guidance
 

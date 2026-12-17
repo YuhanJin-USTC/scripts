@@ -75,8 +75,8 @@ def main [
     smilei_spin: {
       source_dir: "/home/yuhanjin/Source_Code/Smilei/Smilei_Spin_2025/Smilei_Spin"
       env_image: "/home/yuhanjin/Code_Program/Env/Smilei_Spin/smilei_spin_env.sif"
-      work_dir: "/home/yuhanjin/Code_Program/Smilei_Spin/Smilei_Spin_v2_2_3D_interpolator"
-      image_name: "Smilei_Spin_v2_2_3D_interpolator.sif"
+      work_dir: "/home/yuhanjin/Code_Program/Smilei_Spin/Smilei_Spin_v2_2_New"
+      image_name: "Smilei_Spin.sif"
       template_name: "smilei.def.tmpl"
       build_dir: "/opt/.local/program/smilei_build"
       tar_name: "generic_source.tar.gz"

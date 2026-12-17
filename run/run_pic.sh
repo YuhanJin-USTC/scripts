@@ -111,7 +111,7 @@ case "$TARGET" in
   smilei_spin)
     FAMILY="smilei"
     DISPLAY_NAME="Smilei-Spin"
-    SIF_PATH="/home/yuhanjin/Code_Program/Smilei_Spin/Smilei_Spin_v2_2_3D_interpolator/Smilei_Spin_v2_2_3D_interpolator.sif"
+    SIF_PATH="/home/yuhanjin/Code_Program/Smilei_Spin/Smilei_Spin_v2_2_New/Smilei_Spin.sif"
     EXECUTABLE="smilei"
     ;;
   *)

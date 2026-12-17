@@ -30,7 +30,7 @@ def main [
       command: "smilei smoke.py"
     }
     smilei_spin: {
-      image: "/home/yuhanjin/Code_Program/Smilei_Spin/Smilei_Spin_v2_2_3D_interpolator/Smilei_Spin_v2_2_3D_interpolator.sif"
+      image: "/home/yuhanjin/Code_Program/Smilei_Spin/Smilei_Spin_v2_2_New/Smilei_Spin.sif"
       input_dir: "pic_test_inputs/smilei_spin"
       command: "smilei smoke.py"
     }
